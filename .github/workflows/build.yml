@@ -4,6 +4,8 @@ on:
   push:
 permissions:
   contents: write
+env:
+  BR: oppo/sm7250_t_13.1.0_reno5_5g
 jobs:
   build:
     runs-on: ubuntu-22.04
@@ -17,28 +19,32 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq bc bison flex libssl-dev libelf-dev zip unzip curl python3 clang lld llvm gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu
           clang --version
-          nproc
-      - name: 内核源码
+      - name: 按 AOSP 布局拉取源码
         run: |
           exec > >(tee -a "$GITHUB_WORKSPACE/build.log") 2>&1
           set -x
-          git clone --depth 1 -b oppo/sm7250_t_13.1.0_reno5_5g https://github.com/oppo-source/android_kernel_oppo_sm7250.git kernel
-          ls kernel/arch/arm64/configs/vendor/
+          mkdir -p kernel
+          git clone --depth 1 -b "$BR" https://github.com/oppo-source/android_kernel_oppo_sm7250.git kernel/msm-4.19
+          git clone --depth 1 -b "$BR" https://github.com/oppo-source/android_kernel_modules_and_devicetree_oppo_sm7250.git aux
+          cp -a aux/vendor ./vendor
+          cp -a aux/device ./device
+          if [ -d aux/kernel/msm-4.19 ]; then cp -a aux/kernel/msm-4.19/. kernel/msm-4.19/; fi
+          ls vendor/oplus/kernel/oplus_performance/ | head
+          ls kernel/msm-4.19/kernel/sched_assist/ | head -3
       - name: 集成 SukiSU
         run: |
           exec > >(tee -a "$GITHUB_WORKSPACE/build.log") 2>&1
           set -x
           git clone --depth 1 https://github.com/SukiSU-Ultra/SukiSU-Ultra.git SukiSU
-          cd kernel
-          ln -sfn "$(realpath ../SukiSU/kernel)" drivers/kernelsu
+          cd kernel/msm-4.19
+          ln -sfn "$(realpath ../../SukiSU/kernel)" drivers/kernelsu
           echo 'obj-$(CONFIG_KSU) += kernelsu/' >> drivers/Makefile
           sed -i '/^endmenu/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
-          tail -3 drivers/Makefile
       - name: 配置
         run: |
           exec > >(tee -a "$GITHUB_WORKSPACE/build.log") 2>&1
           set -x
-          cd kernel
+          cd kernel/msm-4.19
           make O=out ARCH=arm64 CC=clang vendor/lito-perf_defconfig
           ./scripts/config --file out/.config -e KSU -e KPROBES -e KALLSYMS -e KALLSYMS_ALL
           make O=out ARCH=arm64 CC=clang olddefconfig
@@ -47,7 +53,7 @@ jobs:
         run: |
           exec > >(tee -a "$GITHUB_WORKSPACE/build.log") 2>&1
           set -x
-          cd kernel
+          cd kernel/msm-4.19
           make -j"$(nproc)" O=out ARCH=arm64 CC=clang CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- KCFLAGS="-Wno-error -Wno-format -Wno-address-of-packed-member -Wno-unused-but-set-variable -Wno-misleading-indentation -Wno-unused-variable" Image
           ls -l out/arch/arm64/boot/Image
       - name: 上传产物
@@ -55,12 +61,11 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: kernel-Image
-          path: kernel/out/arch/arm64/boot/Image
+          path: kernel/msm-4.19/out/arch/arm64/boot/Image
       - name: 提交日志回仓库
         if: always()
         run: |
           cd "$GITHUB_WORKSPACE"
-          ls -l build.log || true
           git config user.name "ci-bot"
           git config user.email "ci@local"
           git add -f build.log
