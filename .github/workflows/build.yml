@@ -37,6 +37,16 @@ jobs:
           sed -i 's|^MODULE_IMPORT_NS(.*$|/* & */|' SukiSU/kernel/core/init.c
           cd kernel/msm-4.19
           echo '#include <asm/pgtable.h>' > include/linux/pgtable.h
+          cat >> include/linux/uaccess.h <<'EOF'
+
+          /* KernelSU compat: 4.19 has no strncpy_from_user_nofault (5.8+) */
+          #ifndef strncpy_from_user_nofault
+          static inline long strncpy_from_user_nofault(char *dst, const void __user *src, long count)
+          {
+              return strncpy_from_user(dst, src, count);
+          }
+          #endif
+          EOF
           ln -sfn "$(realpath ../../SukiSU/kernel)" drivers/kernelsu
           echo 'obj-$(CONFIG_KSU) += kernelsu/' >> drivers/Makefile
           sed -i '/^endmenu/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
@@ -53,7 +63,7 @@ jobs:
         run: |
           set -o pipefail
           cd kernel/msm-4.19
-          make -j"$(nproc)" O=out ARCH=arm64 CC=clang CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- KCFLAGS="-Wno-error -Wno-format -Wno-address-of-packed-member -Wno-unused-but-set-variable -Wno-misleading-indentation -Wno-unused-variable" Image 2>&1 | grep -Ev 'objdump: Warning|Unrecognized form|DIE at offset' | tee -a "$GITHUB_WORKSPACE/build.log"
+          make -j"$(nproc)" O=out ARCH=arm64 CC=clang CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- KCFLAGS="-Wno-error -Wno-format -Wno-address-of-packed-member -Wno-unused-but-set-variable -Wno-misleading-indentation -Wno-unused-variable -Wno-strict-prototypes -Wno-implicit-function-declaration" Image 2>&1 | grep -Ev 'objdump: Warning|Unrecognized form|DIE at offset' | tee -a "$GITHUB_WORKSPACE/build.log"
           ls -l out/arch/arm64/boot/Image
       - name: 上传产物
         if: success()
