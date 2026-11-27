@@ -29,13 +29,13 @@ jobs:
           cp -a aux/vendor ./vendor
           cp -a aux/device ./device
           if [ -d aux/kernel/msm-4.19 ]; then cp -a aux/kernel/msm-4.19/. kernel/msm-4.19/; fi
-          ls vendor/oplus/kernel/oplus_performance/ | head
-          ls kernel/msm-4.19/kernel/sched_assist/ | head -3
       - name: 集成 SukiSU
         run: |
           exec > >(tee -a "$GITHUB_WORKSPACE/build.log") 2>&1
           set -x
           git clone --depth 1 https://github.com/SukiSU-Ultra/SukiSU-Ultra.git SukiSU
+          sed -i 's|^MODULE_IMPORT_NS(.*$|/* & */|' SukiSU/kernel/core/init.c
+          grep -n 'MODULE_IMPORT_NS' SukiSU/kernel/core/init.c || true
           cd kernel/msm-4.19
           ln -sfn "$(realpath ../../SukiSU/kernel)" drivers/kernelsu
           echo 'obj-$(CONFIG_KSU) += kernelsu/' >> drivers/Makefile
