@@ -1,0 +1,36 @@
+name: Build SukiSU Kernel
+on: workflow_dispatch
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq bc bison flex libssl-dev libelf-dev zip unzip curl python3 gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu
+      - run: |
+          curl -L -o /tmp/c.tar.gz https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main/clang-r416183b.tar.gz
+          mkdir -p $HOME/clang && tar xzf /tmp/c.tar.gz -C $HOME/clang
+      - run: git clone --depth 1 -b oppo/sm7250_t_13.1.0_reno5_5g https://github.com/oppo-source/android_kernel_oppo_sm7250.git kernel
+      - run: |
+          git clone --depth 1 https://github.com/SukiSU-Ultra/SukiSU-Ultra.git SukiSU
+          cd kernel
+          ln -sfn "$(realpath ../SukiSU/kernel)" drivers/kernelsu
+          echo 'obj-$(CONFIG_KSU) += kernelsu/' >> drivers/Makefile
+          sed -i '/^endmenu/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
+      - run: |
+          cd kernel
+          export PATH=$HOME/clang/bin:$PATH
+          make O=out ARCH=arm64 CC=clang vendor/lito-perf_defconfig
+          ./scripts/config --file out/.config -e KSU -e KPROBES -e KALLSYMS -e KALLSYMS_ALL
+          make O=out ARCH=arm64 CC=clang olddefconfig
+      - run: |
+          cd kernel
+          export PATH=$HOME/clang/bin:$PATH
+          make -j$(nproc) O=out ARCH=arm64 CC=clang CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- Image
+          ls -l out/arch/arm64/boot/Image
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kernel-Image
+          path: kernel/out/arch/arm64/boot/Image
