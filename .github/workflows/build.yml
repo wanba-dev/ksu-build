@@ -1,6 +1,9 @@
 name: Build SukiSU Kernel
 on: [workflow_dispatch, push]
 permissions: {contents: write}
+env:
+  BR: oppo/sm7250_t_13.1.0_reno5_5g
+  KSU_SHA: 1439545f12bffe0263690ba862139b70ee5f20cf
 jobs:
   build:
     runs-on: ubuntu-22.04
@@ -12,26 +15,47 @@ jobs:
           sudo apt-get install -y -qq bc bison flex libssl-dev libelf-dev zip unzip curl python3 clang lld llvm gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu
       - run: |
           mkdir -p kernel
-          git clone --depth 1 -b oppo/sm7250_t_13.1.0_reno5_5g https://github.com/oppo-source/android_kernel_oppo_sm7250.git kernel/msm-4.19
-          git clone --depth 1 -b oppo/sm7250_t_13.1.0_reno5_5g https://github.com/oppo-source/android_kernel_modules_and_devicetree_oppo_sm7250.git aux
+          git clone --depth 1 -b "$BR" https://github.com/oppo-source/android_kernel_oppo_sm7250.git kernel/msm-4.19
+          git clone --depth 1 -b "$BR" https://github.com/oppo-source/android_kernel_modules_and_devicetree_oppo_sm7250.git aux
           cp -a aux/vendor ./vendor
           cp -a aux/device ./device
           [ -d aux/kernel/msm-4.19 ] && cp -a aux/kernel/msm-4.19/. kernel/msm-4.19/ || true
       - run: |
           git clone --depth 1 https://github.com/SukiSU-Ultra/SukiSU-Ultra.git SukiSU
+          cd SukiSU && git fetch --depth 1 origin "$KSU_SHA" && git checkout FETCH_HEAD && cd ..
           sed -i 's|^MODULE_IMPORT_NS(.*$|/* & */|' SukiSU/kernel/core/init.c
           cd kernel/msm-4.19
           echo '#include <asm/pgtable.h>' > include/linux/pgtable.h
           python3 - <<'PY'
-          p='include/linux/uaccess.h'; s=open(p).read()
+          p = 'include/linux/uaccess.h'
+          s = open(p).read()
           if 'nofault' not in s:
-              add='\n#ifndef strncpy_from_user_nofault\nstatic inline long strncpy_from_user_nofault(char *d,const void __user *s,long n){return strncpy_from_user(d,s,n);}\n#endif\n'
-              i=s.rfind('#endif'); open(p,'w').write(s[:i]+add+s[i:])
+              add = '\n#ifndef strncpy_from_user_nofault\nstatic inline long strncpy_from_user_nofault(char *d, const void __user *s, long n) { return strncpy_from_user(d, s, n); }\n#endif\n'
+              i = s.rfind('#endif')
+              open(p, 'w').write(s[:i] + add + s[i:])
+          PY
+          python3 - <<'PY'
+          p = '../../SukiSU/kernel/infra/file_wrapper.c'
+          s = open(p).read()
+          if '#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 1, 0)\nstatic int ksu_wrapper_iopoll' not in s:
+              a = s.index('static int ksu_wrapper_iopoll')
+              b = s.index('#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 6, 0)', a)
+              s = s[:a] + '#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 1, 0)\n' + s[a:b] + '#endif\n\n' + s[b:]
+              s = s.replace('    p->ops.iopoll = fp->f_op->iopoll ? ksu_wrapper_iopoll : NULL;',
+                            '#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 1, 0)\n    p->ops.iopoll = fp->f_op->iopoll ? ksu_wrapper_iopoll : NULL;\n#endif')
+              a = s.index('static loff_t ksu_wrapper_remap_file_range')
+              b = s.index('static int ksu_wrapper_fadvise', a)
+              s = s[:a] + '#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 20, 0)\n' + s[a:b] + '#endif\n\n' + s[b:]
+              s = s.replace('    p->ops.remap_file_range = fp->f_op->remap_file_range ? ksu_wrapper_remap_file_range : NULL;',
+                            '#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 20, 0)\n    p->ops.remap_file_range = fp->f_op->remap_file_range ? ksu_wrapper_remap_file_range : NULL;\n#endif')
+              open(p, 'w').write(s)
+          print('patched:', 'VERSION(5, 1, 0)' in s)
           PY
           ln -sfn "$(realpath ../../SukiSU/kernel)" drivers/kernelsu
           echo 'obj-$(CONFIG_KSU) += kernelsu/' >> drivers/Makefile
           sed -i '/^endmenu/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
           grep -rl -- -Werror --include=Makefile --include='*.mk' --include=Kbuild . 2>/dev/null | xargs -r sed -i 's/-Werror=/-Wno-error=/g; s/[[:space:]]-Werror[[:space:]]/ /g'
+          grep -rl -- '-fmerge-constants' --include=Makefile --include='*.mk' --include=Kbuild . 2>/dev/null | xargs -r sed -i 's/-fmerge-constants/-fmerge-all-constants/g'
       - run: |
           cd kernel/msm-4.19
           make O=out ARCH=arm64 CC=clang vendor/lito-perf_defconfig
@@ -40,7 +64,7 @@ jobs:
       - run: |
           set -o pipefail
           cd kernel/msm-4.19
-          make -j"$(nproc)" O=out ARCH=arm64 CC=clang CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- KCFLAGS="-Wno-error -Wno-format -Wno-address-of-packed-member -Wno-unused-but-set-variable -Wno-misleading-indentation -Wno-unused-variable -Wno-strict-prototypes -Wno-implicit-function-declaration" Image 2>&1 | grep -Ev 'objdump: Warning|Unrecognized form|DIE at offset' | tee "$GITHUB_WORKSPACE/build.log"
+          make -j"$(nproc)" O=out ARCH=arm64 CC=clang CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- KCFLAGS="-Wno-error -Wno-format -Wno-address-of-packed-member -Wno-unused-but-set-variable -Wno-misleading-indentation -Wno-unused-variable -Wno-strict-prototypes -Wno-implicit-function-declaration -Wno-ignored-optimization-argument" Image 2>&1 | grep -Ev 'objdump: Warning|Unrecognized form|DIE at offset' | tee "$GITHUB_WORKSPACE/build.log"
       - if: success()
         uses: actions/upload-artifact@v4
         with: {name: kernel-Image, path: kernel/msm-4.19/out/arch/arm64/boot/Image}
